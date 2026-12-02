@@ -2055,7 +2055,8 @@ body::after{
   });
 
   // FormSubmit e-posta servisi: ilk kullanımda gelen doğrulama e-postasındaki
-  // bağlantıya tıklanmalıdır. Dosyalı ana form normal multipart POST kullanır.
+  // bağlantıya tıklanmalıdır. Dosyalı ana form gizli iframe üzerinden gönderilir;
+  // ziyaretçi Gmail'e veya başka bir e-posta sayfasına yönlendirilmez.
   const mailFrame = document.createElement('iframe');
   mailFrame.name = 'legrant-mail-frame';
   mailFrame.title = 'Talep gönderim alanı';
@@ -2082,7 +2083,7 @@ body::after{
     submitBtn.disabled = true; submitBtn.textContent = 'Gönderiliyor...';
     mailFrame.onload = () => {
       const wrap = document.createElement('div');
-      wrap.innerHTML = successBlock(`Teşekkürler ${name}!`, 'Talebin e-posta sistemine gönderildi. Tasarım ekibimiz 24 saat içinde seninle iletişime geçecek.', 'Talep No: ' + ref, 'Formu Yenile');
+      wrap.innerHTML = successBlock(`Teşekkürler ${name}!`, 'Talebin e-posta gönderim servisine iletildi. Tasarım ekibimiz 24 saat içinde seninle iletişime geçecek.', 'Talep No: ' + ref, 'Formu Yenile');
       form.replaceWith(wrap);
       card.querySelector('.hint').textContent = 'Talebin gönderildi, en kısa sürede dönüş yapacağız.';
       wrap.querySelector('[data-success-close]').onclick = () => window.location.reload();
@@ -2126,7 +2127,7 @@ body::after{
     }
   });
 
-  $('#contactForm').addEventListener('submit', e => {
+  $('#contactForm').addEventListener('submit', async e => {
     e.preventDefault();
     const form = e.currentTarget;
     const name = form.querySelector('#ct-name');
@@ -2139,14 +2140,44 @@ body::after{
     ok = markField(subj, subj.value !== '') && ok;
     ok = markField(msg, msg.value.trim().length >= 10) && ok;
     if(!ok){ toast('Lütfen tüm alanları doğru doldur', 'err'); return; }
-    const card = form.closest('.card');
+
+    const submitBtn = form.querySelector('[type="submit"]');
     const ref = 'MSG-' + Math.floor(10000 + Math.random()*89999);
-    const wrap = document.createElement('div');
-    wrap.innerHTML = successBlock('Mesajın Gönderildi', 'Sorunu aldık. Ekibimiz en geç 2 saat içinde e-posta ile sana dönüş yapacak.', 'Referans: ' + ref, 'Yeni Mesaj');
-    form.replaceWith(wrap);
-    card.querySelector('.hint').textContent = 'Mesajın alındı, teşekkürler.';
-    wrap.querySelector('[data-success-close]').onclick = () => window.location.reload();
-    toast('Mesajın gönderildi');
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Gönderiliyor...';
+    const payload = {
+      name: name.value.trim(),
+      email: email.value.trim(),
+      subject: subj.value,
+      message: msg.value.trim(),
+      reference: ref,
+      _subject: 'LEGRANT DIGITAL - İletişim Mesajı (' + subj.value + ')',
+      _template: 'table'
+    };
+
+    try {
+      const response = await fetch('https://formsubmit.co/ajax/legrantdigital@gmail.com', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const result = await response.json();
+      if(!response.ok || (result.success !== 'true' && result.success !== true)) {
+        throw new Error(result.message || 'Gönderim başarısız');
+      }
+      const card = form.closest('.card');
+      const wrap = document.createElement('div');
+      wrap.innerHTML = successBlock('Mesajın Gönderildi', 'Mesajın e-posta sistemine iletildi. Ekibimiz en geç 2 saat içinde sana dönüş yapacak.', 'Referans: ' + ref, 'Yeni Mesaj');
+      form.replaceWith(wrap);
+      card.querySelector('.hint').textContent = 'Mesajın alındı, teşekkürler.';
+      wrap.querySelector('[data-success-close]').onclick = () => window.location.reload();
+      toast('Mesajın gönderildi');
+    } catch(err) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Mesajı Gönder';
+      toast('E-posta gönderilemedi. Lütfen tekrar dene.', 'err');
+      console.error('FormSubmit iletişim formu:', err);
+    }
   });
 
   $('#newsForm').addEventListener('submit', e => {

@@ -894,7 +894,9 @@ body::after{
       <div class="card">
         <h3>Özel Üretim Formu</h3>
         <p class="hint">Formu doldur, 24 saat içinde sana dönüş yapalım. Keşif ve teklif ücretsizdir.</p>
-        <form id="customForm" novalidate enctype="multipart/form-data">
+        <form id="customForm" novalidate action="https://formsubmit.co/legrantdigital@gmail.com" method="POST" enctype="multipart/form-data" target="legrant-mail-frame">
+          <input type="hidden" name="_subject" value="LEGRANT DIGITAL - Yeni Özel Üretim Talebi">
+          <input type="hidden" name="_template" value="table">
           <div class="form-grid">
             <div class="field">
               <label for="cf-name">Ad Soyad <span class="req">*</span></label>
@@ -1465,11 +1467,9 @@ body::after{
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
 </button>
 
-<script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@5/dist/email.min.js"></script>
 <script>
 (function(){
   'use strict';
-
 
   /* ================= DATA ================= */
   const CATS = {
@@ -2054,101 +2054,136 @@ body::after{
     $('#cfFileName').textContent = f ? `${f.name} (${(f.size/1024/1024).toFixed(1)} MB)` : 'Dosya seç veya sürükle';
   });
 
-  // Gmail taslak penceresi: ziyaretçi hazır e-postayı görür ve Gönder'e basar.
-  // Tarayıcı güvenliği nedeniyle web sayfası dosyayı Gmail'e otomatik ekleyemez.
-  function openGmailDraft(subject, lines) {
-    const params = new URLSearchParams({
-      view: 'cm',
-      fs: '1',
-      to: 'legrantdigital@gmail.com',
-      su: subject,
-      body: lines.join('\n')
-    });
-    const gmailUrl = 'https://mail.google.com/mail/?' + params.toString();
-    const gmailTab = window.open(gmailUrl, '_blank');
-    if (!gmailTab) window.location.href = gmailUrl;
-  }
+  // LEGRANT Apps Script e-posta servisi. Dosya varsa base64 olarak iletilir.
+  const LEGRANT_MAIL_ENDPOINT = 'https://script.google.com/macros/s/AKfycbwZ2jTxjSHY5VaEW0wYSvMZrgcuwbHQhP2VxM5dobgGcWIikSYiX9N6fS3uX8jOUQXQ/exec';
+  const mailFrame = document.createElement('iframe');
+  mailFrame.name = 'legrant-mail-frame';
+  mailFrame.title = 'Talep gönderim yanıtı';
+  mailFrame.hidden = true;
+  document.body.appendChild(mailFrame);
 
-  // Google Apps Script Web App endpoint
-  const MAIL_ENDPOINT = 'https://script.google.com/macros/s/AKfycbwZ2jTxjSHY5VaEW0wYSvMZrgcuwbHQhP2VxM5dobgGcWIikSYiX9N6fS3uX8jOUQXQ/exec';
-  const customForm = $('#customForm');
-  $('#cf-file').addEventListener('change', e => {
-    const f = e.target.files[0];
-    $('#cfFileName').textContent = f ? `${f.name} (${(f.size/1024/1024).toFixed(1)} MB)` : 'Dosya seç veya sürükle';
+  let activeMailRequest = null;
+  window.addEventListener('message', event => {
+    if (event.source !== mailFrame.contentWindow || !event.data || event.data.type !== 'LEGRANT_MAIL_RESULT') return;
+    if (!activeMailRequest || event.data.requestId !== activeMailRequest.requestId) return;
+    const current = activeMailRequest;
+    activeMailRequest = null;
+    current.submitBtn.disabled = false;
+    current.submitBtn.innerHTML = current.originalButton;
+    if (event.data.success) {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = successBlock(`Teşekkürler ${current.name}!`, 'Talebin e-posta ile ekibimize ulaştı. Tasarım ekibimiz 24 saat içinde seninle iletişime geçecek.', 'Talep No: ' + current.ref, 'Formu Yenile');
+      current.form.replaceWith(wrap);
+      current.card.querySelector('.hint').textContent = 'Talebin alındı, en kısa sürede dönüş yapacağız.';
+      wrap.querySelector('[data-success-close]').onclick = () => window.location.reload();
+      toast('Talebin gönderildi: ' + current.ref);
+    } else {
+      toast('Gönderim başarısız: ' + (event.data.message || 'Lütfen tekrar dene.'), 'err');
+    }
   });
 
-  customForm.addEventListener('submit', async e => {
+  $('#customForm').addEventListener('submit', async e => {
     e.preventDefault();
-    if(!validateCustom(customForm)){
+    const form = e.currentTarget;
+    if(!validateCustom(form)){
       toast('Lütfen zorunlu alanları kontrol et', 'err');
-      const first = customForm.querySelector('.field.error');
+      const first = form.querySelector('.field.error');
       if(first) first.scrollIntoView({behavior:'smooth', block:'center'});
       return;
     }
+    if (activeMailRequest) return;
     const file = $('#cf-file').files[0];
-    if(file && file.size > 10 * 1024 * 1024){
-      toast('Dosya en fazla 10 MB olabilir', 'err'); return;
-    }
-    if(!$('#cf-kvkk').checked){
-      $('#cfKvkkErr').style.display = 'block';
-      toast('Devam etmek için kişisel veri onayı vermelisin', 'err');
-      return;
-    }
-    const submitButton = customForm.querySelector('button[type="submit"]');
-    const originalButton = submitButton.innerHTML;
-    submitButton.disabled = true;
-    submitButton.setAttribute('aria-busy', 'true');
-    submitButton.textContent = 'Gönderiliyor...';
+    if(file && file.size > 10 * 1024 * 1024){ toast('Dosya en fazla 10 MB olabilir', 'err'); return; }
+
+    const ref = 'LT-' + Math.floor(100000 + Math.random()*899999);
+    const name = form.querySelector('#cf-name').value.trim().split(' ')[0];
+    const card = form.closest('.card');
+    const submitBtn = form.querySelector('[type="submit"]');
+    const originalButton = submitBtn.innerHTML;
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Gönderiliyor...';
+
     try {
-      const values = new URLSearchParams();
-      values.set('name', customForm.querySelector('[name="name"]').value.trim());
-      values.set('email', customForm.querySelector('[name="email"]').value.trim());
-      values.set('phone', customForm.querySelector('[name="phone"]')?.value.trim() || '');
-      values.set('type', customForm.querySelector('[name="type"]')?.value || '');
-      values.set('desc', customForm.querySelector('[name="desc"]').value.trim());
-      if(file) {
-        const base64 = await new Promise((resolve, reject) => {
+      let fileData = '';
+      if (file) {
+        fileData = await new Promise((resolve, reject) => {
           const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result).split(',')[1]);
+          reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
           reader.onerror = () => reject(new Error('Dosya okunamadı.'));
           reader.readAsDataURL(file);
         });
-        values.set('fileData', base64);
-        values.set('fileName', file.name);
-        values.set('fileType', file.type || 'application/octet-stream');
       }
-      // Apps Script Web Apps do not expose a readable cross-origin response here;
-      // no-cors sends a simple form POST without triggering a preflight request.
-      await fetch(MAIL_ENDPOINT, { method: 'POST', mode: 'no-cors', body: values });
-      toast('Talep gönderim için iletildi. E-posta kutunu kontrol edeceğiz.');
-      customForm.reset();
-      $('#cfFileName').textContent = 'Dosya seç veya sürükle';
-    } catch (error) {
-      console.error('Apps Script gönderim hatası:', error);
-      toast('Gönderim başlatılamadı. İnternet bağlantını kontrol edip tekrar dene.', 'err');
-    } finally {
-      submitButton.disabled = false;
-      submitButton.removeAttribute('aria-busy');
-      submitButton.innerHTML = originalButton;
+
+      const requestId = 'LR-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      activeMailRequest = { requestId, form, card, submitBtn, originalButton, name, ref };
+      const postForm = document.createElement('form');
+      postForm.method = 'POST';
+      postForm.action = LEGRANT_MAIL_ENDPOINT;
+      postForm.target = mailFrame.name;
+      postForm.acceptCharset = 'UTF-8';
+      const fields = {
+        requestId,
+        name: form.querySelector('#cf-name').value.trim(),
+        email: form.querySelector('#cf-email').value.trim(),
+        phone: form.querySelector('#cf-phone').value.trim(),
+        type: form.querySelector('#cf-type').value,
+        desc: form.querySelector('#cf-desc').value.trim(),
+        reference: ref,
+        fileData,
+        fileName: file ? file.name : '',
+        fileType: file ? file.type : ''
+      };
+      Object.entries(fields).forEach(([key, value]) => {
+        const input = document.createElement('input');
+        input.type = 'hidden'; input.name = key; input.value = value;
+        postForm.appendChild(input);
+      });
+      document.body.appendChild(postForm);
+      postForm.submit();
+      postForm.remove();
+    } catch(err) {
+      activeMailRequest = null;
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = originalButton;
+      toast(err.message || 'Dosya hazırlanamadı. Lütfen tekrar dene.', 'err');
     }
   });
 
-  $('#quickForm').addEventListener('submit', e => {
+  $('#quickForm').addEventListener('submit', async e => {
     e.preventDefault();
     const form = e.currentTarget;
     if(!validateCustom(form)){ toast('Lütfen zorunlu alanları kontrol et', 'err'); return; }
-    const lines = [
-      'LEGRANT DIGITAL - Hızlı Özel Üretim Talebi', '',
-      'Ad Soyad: ' + $('#qf-name').value.trim(),
-      'E-posta: ' + $('#qf-email').value.trim(),
-      'Ürün Tipi: ' + $('#qf-type').value,
-      '', 'Proje Detayı:', $('#qf-desc').value.trim()
-    ];
-    openGmailDraft('LEGRANT DIGITAL - Hızlı Özel Üretim Talebi', lines);
-    toast('Gmail taslağı açıldı. Gönder’e basman yeterli.');
+    const ref = 'LT-' + Math.floor(100000 + Math.random()*899999);
+    const submitBtn = form.querySelector('[type="submit"]');
+    submitBtn.disabled = true; submitBtn.textContent = 'Gönderiliyor...';
+    const payload = {
+      name: $('#qf-name').value.trim(),
+      email: $('#qf-email').value.trim(),
+      type: $('#qf-type').value,
+      description: $('#qf-desc').value.trim(),
+      reference: ref,
+      _subject: 'LEGRANT DIGITAL - Hızlı Özel Üretim Talebi',
+      _template: 'table'
+    };
+    try {
+      const response = await fetch('https://formsubmit.co/ajax/legrantdigital@gmail.com', {
+        method: 'POST', headers: {'Content-Type':'application/json','Accept':'application/json'},
+        body: JSON.stringify(payload)
+      });
+      const result = await response.json();
+      if(result.success !== 'true' && result.success !== true) throw new Error(result.message || 'Gönderim başarısız');
+      const body = $('#customModalBody');
+      body.innerHTML = successBlock('Talebin Gönderildi!', 'Fikrini inceleyip 24 saat içinde fiyat teklifi ve üretim takvimiyle dönüş yapacağız.', 'Talep No: ' + ref, 'Kapat');
+      body.querySelector('[data-success-close]').onclick = () => { closeModal($('#customModal')); setTimeout(() => window.location.reload(), 250); };
+      toast('Talebin gönderildi: ' + ref);
+    } catch(err) {
+      submitBtn.disabled = false; submitBtn.textContent = 'Talebi Gönder';
+      toast('E-posta gönderilemedi. Lütfen tekrar dene.', 'err');
+      console.error('FormSubmit:', err);
+    }
   });
 
-  $('#contactForm').addEventListener('submit', e => {
+  $('#contactForm').addEventListener('submit', async e => {
     e.preventDefault();
     const form = e.currentTarget;
     const name = form.querySelector('#ct-name');
@@ -2162,14 +2197,43 @@ body::after{
     ok = markField(msg, msg.value.trim().length >= 10) && ok;
     if(!ok){ toast('Lütfen tüm alanları doğru doldur', 'err'); return; }
 
-    openGmailDraft('LEGRANT DIGITAL - İletişim Mesajı (' + subj.value + ')', [
-      'LEGRANT DIGITAL - İletişim Mesajı', '',
-      'Ad Soyad: ' + name.value.trim(),
-      'E-posta: ' + email.value.trim(),
-      'Konu: ' + subj.value,
-      '', 'Mesaj:', msg.value.trim()
-    ]);
-    toast('Gmail taslağı açıldı. Gönder’e basman yeterli.');
+    const submitBtn = form.querySelector('[type="submit"]');
+    const ref = 'MSG-' + Math.floor(10000 + Math.random()*89999);
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Gönderiliyor...';
+    const payload = {
+      name: name.value.trim(),
+      email: email.value.trim(),
+      subject: subj.value,
+      message: msg.value.trim(),
+      reference: ref,
+      _subject: 'LEGRANT DIGITAL - İletişim Mesajı (' + subj.value + ')',
+      _template: 'table'
+    };
+
+    try {
+      const response = await fetch('https://formsubmit.co/ajax/legrantdigital@gmail.com', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const result = await response.json();
+      if(!response.ok || (result.success !== 'true' && result.success !== true)) {
+        throw new Error(result.message || 'Gönderim başarısız');
+      }
+      const card = form.closest('.card');
+      const wrap = document.createElement('div');
+      wrap.innerHTML = successBlock('Mesajın Gönderildi', 'Mesajın e-posta sistemine iletildi. Ekibimiz en geç 2 saat içinde sana dönüş yapacak.', 'Referans: ' + ref, 'Yeni Mesaj');
+      form.replaceWith(wrap);
+      card.querySelector('.hint').textContent = 'Mesajın alındı, teşekkürler.';
+      wrap.querySelector('[data-success-close]').onclick = () => window.location.reload();
+      toast('Mesajın gönderildi');
+    } catch(err) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Mesajı Gönder';
+      toast('E-posta gönderilemedi. Lütfen tekrar dene.', 'err');
+      console.error('FormSubmit iletişim formu:', err);
+    }
   });
 
   $('#newsForm').addEventListener('submit', e => {

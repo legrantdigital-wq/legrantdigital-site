@@ -894,9 +894,7 @@ body::after{
       <div class="card">
         <h3>Özel Üretim Formu</h3>
         <p class="hint">Formu doldur, 24 saat içinde sana dönüş yapalım. Keşif ve teklif ücretsizdir.</p>
-        <form id="customForm" novalidate action="https://formsubmit.co/965fb5822ad7a1abfb72c4198e64eb7f" method="POST" enctype="multipart/form-data" target="legrant-mail-frame">
-          <input type="hidden" name="_subject" value="LEGRANT DIGITAL - Yeni Özel Üretim Talebi">
-          <input type="hidden" name="_template" value="table">
+        <form id="customForm" novalidate enctype="multipart/form-data">
           <div class="form-grid">
             <div class="field">
               <label for="cf-name">Ad Soyad <span class="req">*</span></label>
@@ -952,7 +950,6 @@ body::after{
             Talebi Gönder
           </button>
         </form>
-        <iframe name="legrant-mail-frame" id="legrant-mail-frame" title="Form gönderim sonucu" style="display:none" aria-hidden="true"></iframe>
       </div>
 
       <div class="card">
@@ -1468,9 +1465,11 @@ body::after{
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
 </button>
 
+<script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@5/dist/email.min.js"></script>
 <script>
 (function(){
   'use strict';
+
 
   /* ================= DATA ================= */
   const CATS = {
@@ -2070,22 +2069,15 @@ body::after{
     if (!gmailTab) window.location.href = gmailUrl;
   }
 
+  // Google Apps Script Web App endpoint
+  const MAIL_ENDPOINT = 'https://script.google.com/macros/s/AKfycbwZ2jTxjSHY5VaEW0wYSvMZrgcuwbHQhP2VxM5dobgGcWIikSYiX9N6fS3uX8jOUQXQ/exec';
   const customForm = $('#customForm');
-  const customFrame = $('#legrant-mail-frame');
-  let customSubmissionPending = false;
-  customFrame.addEventListener('load', () => {
-    if (!customSubmissionPending) return;
-    customSubmissionPending = false;
-    const submitButton = customForm.querySelector('button[type="submit"]');
-    submitButton.disabled = false;
-    submitButton.removeAttribute('aria-busy');
-    submitButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></svg> Talebi Gönder';
-    toast('Gönderim isteği tamamlandı. E-posta kutunu kontrol et.');
-    customForm.reset();
-    $('#cfFileName').textContent = 'Dosya seç veya sürükle';
+  $('#cf-file').addEventListener('change', e => {
+    const f = e.target.files[0];
+    $('#cfFileName').textContent = f ? `${f.name} (${(f.size/1024/1024).toFixed(1)} MB)` : 'Dosya seç veya sürükle';
   });
 
-  customForm.addEventListener('submit', e => {
+  customForm.addEventListener('submit', async e => {
     e.preventDefault();
     if(!validateCustom(customForm)){
       toast('Lütfen zorunlu alanları kontrol et', 'err');
@@ -2103,12 +2095,42 @@ body::after{
       return;
     }
     const submitButton = customForm.querySelector('button[type="submit"]');
-    customSubmissionPending = true;
+    const originalButton = submitButton.innerHTML;
     submitButton.disabled = true;
     submitButton.setAttribute('aria-busy', 'true');
     submitButton.textContent = 'Gönderiliyor...';
-    toast('Talebin ve seçtiğin dosya gönderiliyor...');
-    HTMLFormElement.prototype.submit.call(customForm);
+    try {
+      const values = new URLSearchParams();
+      values.set('name', customForm.querySelector('[name="name"]').value.trim());
+      values.set('email', customForm.querySelector('[name="email"]').value.trim());
+      values.set('phone', customForm.querySelector('[name="phone"]')?.value.trim() || '');
+      values.set('type', customForm.querySelector('[name="type"]')?.value || '');
+      values.set('desc', customForm.querySelector('[name="desc"]').value.trim());
+      if(file) {
+        const base64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(',')[1]);
+          reader.onerror = () => reject(new Error('Dosya okunamadı.'));
+          reader.readAsDataURL(file);
+        });
+        values.set('fileData', base64);
+        values.set('fileName', file.name);
+        values.set('fileType', file.type || 'application/octet-stream');
+      }
+      // Apps Script Web Apps do not expose a readable cross-origin response here;
+      // no-cors sends a simple form POST without triggering a preflight request.
+      await fetch(MAIL_ENDPOINT, { method: 'POST', mode: 'no-cors', body: values });
+      toast('Talep gönderim için iletildi. E-posta kutunu kontrol edeceğiz.');
+      customForm.reset();
+      $('#cfFileName').textContent = 'Dosya seç veya sürükle';
+    } catch (error) {
+      console.error('Apps Script gönderim hatası:', error);
+      toast('Gönderim başlatılamadı. İnternet bağlantını kontrol edip tekrar dene.', 'err');
+    } finally {
+      submitButton.disabled = false;
+      submitButton.removeAttribute('aria-busy');
+      submitButton.innerHTML = originalButton;
+    }
   });
 
   $('#quickForm').addEventListener('submit', e => {
